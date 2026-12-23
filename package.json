@@ -1,0 +1,20 @@
+{
+  "name": "mcp-client-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Learn MCP tools: a small server, client and web app",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node web.js",
+    "demo": "node client.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  }
+}

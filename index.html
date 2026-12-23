@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP tool explorer</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono&display=swap" rel="stylesheet">
+<style>
+  /* shadcn/ui "neutral" look. Change these to restyle the whole page. */
+  :root { --text: #0a0a0a; --muted: #737373; --line: #e5e5e5; --soft: #f5f5f5; --primary: #171717; --danger: #c10007; --radius: 8px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 Geist, system-ui, sans-serif; color: var(--text); background: #fff; }
+  h1, h2 { margin: 0; font-weight: 600; letter-spacing: -.01em; }
+  h1 { font-size: 1.5rem; } h2 { font-size: .95rem; margin-bottom: .75rem; }
+  header, main { max-width: 1100px; margin: auto; padding: 1.5rem; }
+  header { padding-top: 2.5rem; }
+  header p { margin: .25rem 0 0; color: var(--muted); }
+  code, pre { font-family: 'Geist Mono', ui-monospace, monospace; font-size: .8rem; }
+  header code { color: var(--text); background: var(--soft); padding: .15rem .35rem; border-radius: 4px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; padding-top: 0; align-items: start; }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+  section { border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; margin-bottom: 1rem; }
+  button, input, select { font: inherit; color: inherit; border-radius: var(--radius); }
+  button { cursor: pointer; font-weight: 500; }
+  :focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+  #tools { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .tool { text-align: left; padding: .6rem .75rem; background: #fff; border: 1px solid var(--line); }
+  .tool:hover { background: var(--soft); }
+  .tool span { display: block; font-weight: 400; color: var(--muted); }
+  .tool[aria-pressed=true] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+  label { display: block; font-weight: 500; margin-bottom: .75rem; }
+  input, select { display: block; width: 100%; height: 36px; padding: 0 .65rem; margin-top: .3rem; border: 1px solid #8c8c8c; background: #fff; font-weight: 400; }
+  #run { height: 36px; padding: 0 1rem; color: #fff; background: var(--primary); border: 0; }
+  #run:hover { background: #333; }
+  #run:disabled { opacity: .5; }
+  pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #result { padding: .75rem; background: var(--soft); border-radius: var(--radius); }
+  #result.error { color: var(--danger); background: #fef2f2; }
+  #log { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; }
+  #log li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .way { font-weight: 500; } .received .way { color: var(--muted); }
+  time { float: right; font-size: .75rem; color: var(--muted); }
+  #log pre { background: var(--soft); padding: .65rem; margin-top: .4rem; border-radius: var(--radius); }
+  summary { cursor: pointer; font-size: .8rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>MCP tool explorer</h1>
+  <p>This page → <code>web.js</code> (MCP client) → <code>server.js</code> (MCP server, runs the tools)</p>
+</header>
+<main>
+  <div>
+    <section><h2>1. Pick a tool</h2><div id="tools">Loading…</div></section>
+    <section><h2>2. Fill in its inputs</h2><form id="form" novalidate></form></section>
+    <section><h2>3. See the result</h2><pre id="result" role="status">Run a tool to see its answer here.</pre></section>
+  </div>
+  <section>
+    <h2>Messages between client and server (newest first)</h2>
+    <ol id="log"></ol>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+// Text is always set as text, never as HTML, so tool output can't inject markup.
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+
+const meaning = {
+  initialize: ['Handshake: here is who I am', 'Handshake: here is who I am and what I offer'],
+  'notifications/initialized': ['Handshake finished, ready to work'],
+  'tools/list': ['Which tools do you have?', 'Here are my tools and their inputs'],
+  'tools/call': ['Please run', 'The tool returned'],
+};
+
+function showLog(log) {
+  const asked = {}; // a reply carries only the id of its request, so remember the methods
+  const items = log.map(({ direction, message, time }) => {
+    if (message.method) asked[message.id] = message.method;
+    const method = message.method ?? asked[message.id];
+    const said = message.error ? 'Request rejected' : meaning[method]?.[message.method ? 0 : 1] ?? method ?? 'Reply';
+    const detail = message.method === 'tools/call' ? ` ${message.params.name} ${JSON.stringify(message.params.arguments)}`
+      : message.result?.content ? `: ${message.result.content[0]?.text}` : '';
+    return el('li', { className: direction },
+      el('time', { textContent: time }),
+      el('div', { className: 'way', textContent: direction === 'sent' ? 'Client → Server' : 'Server → Client' }),
+      el('div', { textContent: said + detail }),
+      el('details', {}, el('summary', { textContent: 'Raw message' }), el('pre', { textContent: JSON.stringify(message, null, 2) })));
+  });
+  $('log').replaceChildren(...items.reverse());
+}
+
+function showResult(text, isError) {
+  $('result').textContent = text;
+  $('result').className = isError ? 'error' : '';
+}
+
+let selected;
+function pick(tool) {
+  selected = tool;
+  for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.name === tool.name);
+  // The form is built from the tool's own input schema.
+  const inputs = Object.entries(tool.inputSchema.properties ?? {}).map(([name, schema]) => {
+    const field = schema.enum
+      ? el('select', { name }, ...schema.enum.map((v) => el('option', { textContent: v })))
+      : el('input', { name, type: schema.type === 'number' ? 'number' : 'text', step: 'any', autocomplete: 'off' });
+    return el('label', {}, `${name} (${schema.description ?? schema.type})`, field);
+  });
+  $('form').replaceChildren(
+    ...(inputs.length ? inputs : [el('p', { textContent: 'This tool needs no inputs.' })]),
+    el('button', { id: 'run', textContent: `Run ${tool.name}` }));
+}
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const tool = selected;
+  const args = {};
+  for (const [name, value] of new FormData(event.target)) {
+    // Empty fields are left out on purpose, so you can watch the server reject them.
+    if (value !== '') args[name] = tool.inputSchema.properties[name].type === 'number' ? Number(value) : value;
+  }
+  const button = $('run');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/call', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: tool.name, arguments: args }),
+    });
+    const { result, error, log } = await response.json();
+    if (result) showResult(result.content.map((c) => c.text ?? JSON.stringify(c)).join('\n'), result.isError);
+    else showResult(error, true);
+    if (log) showLog(log);
+  } catch {
+    showResult('Cannot reach web.js. Is "npm start" still running?', true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+fetch('/api/state').then((r) => r.json()).then(({ tools, log }) => {
+  $('tools').replaceChildren(...tools.map((tool) => {
+    const b = el('button', { type: 'button', className: 'tool', onclick: () => pick(tool) }, tool.name, el('span', { textContent: tool.description }));
+    b.dataset.name = tool.name;
+    return b;
+  }));
+  pick(tools[0]);
+  showLog(log);
+}).catch(() => { $('tools').textContent = 'Cannot reach web.js. Is "npm start" still running?'; });
+</script>
+</body>
+</html>
